@@ -1,0 +1,27 @@
+BD-OFFSET-NEG(1) - General Commands Manual
+
+# NAME
+
+**Bd-offset-neg** - negative indentation of nested display blocks
+
+# DESCRIPTION
+
+regular text
+
+> outer display
+
+> > inner display
+
+> outer display
+
+regular text
+
+> outer display
+
+> > inner display
+
+> outer display
+
+regular text
+
+OpenBSD - October 3, 2026 - BD-OFFSET-NEG(1)

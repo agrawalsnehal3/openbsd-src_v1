@@ -1,0 +1,115 @@
+/* $OpenBSD: cmd-rotate-window.c,v 1.36 2026/12/14 09:14:24 nicm Exp $ */
+
+/*
+ * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF MIND, USE, DATA OR PROFITS, WHETHER
+ * IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
+ * OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+
+#include <sys/types.h>
+
+#include <stdlib.h>
+
+#include "tmux.h"
+
+/*
+ * Rotate the panes in a window.
+ */
+
+static enum cmd_retval	cmd_rotate_window_exec(struct cmd *,
+			    struct cmdq_item *);
+
+const struct cmd_entry cmd_rotate_window_entry = {
+	.name = "rotate-window",
+	.description = "Rotate panes in a window.",
+	.alias = "rotatew",
+
+	.args = { "Dt:UZ", 0, 0, NULL },
+	.usage = "[-DUZ] " CMD_TARGET_WINDOW_USAGE,
+
+	.target = { 't', CMD_FIND_WINDOW, 0 },
+
+	.flags = 0,
+	.exec = cmd_rotate_window_exec
+};
+
+struct cmd_rotate_window_slot {
+	struct layout_cell	*cell;
+	struct layout_cell	*stack;
+};
+
+static enum cmd_retval
+cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
+{
+	struct args			*args = cmd_get_args(self);
+	struct cmd_find_state		*current = cmdq_get_current(item);
+	struct winlink			*wl = cmdq_get_target(item)->wl;
+	struct window			*w = wl->window;
+	struct window_pane		*wp, *first = NULL, *previous;
+	struct layout_cell		*lc, *active;
+	struct cmd_rotate_window_slot	*slots;
+	u_int				 i, n;
+
+	window_push_zoom(w, 0, args_has(args, 'Z'));
+	active = w->active->layout_cell;
+	n = window_count_panes(w, 1);
+	slots = xcalloc(n, sizeof *slots);
+
+	i = 0;
+	TAILQ_FOREACH(wp, &w->z_index, zentry)
+		slots[i++].stack = wp->layout_cell;
+	previous = NULL;
+	TAILQ_FOREACH(wp, &w->panes, entry) {
+		lc = wp->layout_cell;
+		if (!layout_cell_is_tiled(lc))
+			continue;
+		if (previous == NULL)
+			first = wp;
+		else if (args_has(args, 'D'))
+			lc->wp = previous;
+		else
+			previous->layout_cell->wp = wp;
+		previous = wp;
+	}
+	if (first != NULL) {
+		if (args_has(args, 'D'))
+			first->layout_cell->wp = previous;
+		else
+			previous->layout_cell->wp = first;
+	}
+
+	i = 0;
+	TAILQ_FOREACH(wp, &w->panes, entry)
+		slots[i++].cell = wp->layout_cell;
+	TAILQ_INIT(&w->panes);
+	TAILQ_INIT(&w->z_index);
+	for (i = 0; i < n; i++) {
+		wp = slots[i].stack->wp;
+		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
+	}
+	for (i = 0; i < n; i++) {
+		lc = slots[i].cell;
+		wp = lc->wp;
+		TAILQ_INSERT_TAIL(&w->panes, wp, entry);
+		wp->layout_cell = lc;
+	}
+	free(slots);
+
+	layout_fix_panes(w, NULL);
+	window_set_active_pane(w, active->wp, 1);
+	cmd_find_from_winlink_pane(current, wl, w->active, 0);
+	window_pop_zoom(w);
+	redraw_invalidate_scene(w);
+	server_redraw_window(w);
+	return (CMD_RETURN_NORMAL);
+}
